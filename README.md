@@ -2,7 +2,7 @@
 
 A job purges one customer's rows from a live Postgres table: archive, verify, delete, in batches, after an approval. It runs as a plain Python script, with [DBOS](https://docs.dbos.dev) and with [Temporal](https://docs.temporal.io), while Postgres fails over. Each run then compares what the job said with what is in the database.
 
-This repo has the code, the Kubernetes files and the raw result of every published run.
+This repo has the code, the Kubernetes files and the raw result of every published run, behind the Medium post [Postgres Failed Over. The Deleted Rows Came Back. The Job Still Said "Done"](https://medium.com/@sjksingh/postgres-failed-over-the-deleted-rows-came-back-the-job-still-said-done-cf202fee09e7).
 
 ![The job's memory and the database after a failover](graphics/fig-timelines.png)
 

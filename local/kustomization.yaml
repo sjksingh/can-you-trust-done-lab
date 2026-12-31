@@ -1,0 +1,48 @@
+# Runs the lab on one kind node: same code, smaller databases, a fake S3.
+# The published results came from a 3-node cluster and real S3, not from this.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../manifests
+- fake-s3.yaml
+patches:
+- target: {kind: StorageClass, name: wf-lab-gp3}
+  patch: |
+    $patch: delete
+    apiVersion: storage.k8s.io/v1
+    kind: StorageClass
+    metadata: {name: wf-lab-gp3}
+- target: {kind: Cluster, name: wf-data}
+  patch: |
+    - {op: replace, path: /spec/affinity, value: {enablePodAntiAffinity: false}}
+    - {op: replace, path: /spec/resources, value: {requests: {cpu: 50m, memory: 200Mi}, limits: {cpu: "2", memory: 500Mi}}}
+    - {op: replace, path: /spec/postgresql/parameters/shared_buffers, value: 96MB}
+    - {op: replace, path: /spec/postgresql/parameters/max_wal_size, value: 512MB}
+    - {op: replace, path: /spec/storage, value: {size: 3Gi, storageClass: standard}}
+- target: {kind: Cluster, name: wf-state}
+  patch: |
+    - {op: replace, path: /spec/affinity, value: {enablePodAntiAffinity: false}}
+    - {op: replace, path: /spec/resources, value: {requests: {cpu: 50m, memory: 120Mi}, limits: {cpu: "2", memory: 350Mi}}}
+    - {op: replace, path: /spec/postgresql/parameters/shared_buffers, value: 48MB}
+    - {op: replace, path: /spec/postgresql/parameters/max_wal_size, value: 512MB}
+    - {op: replace, path: /spec/storage, value: {size: 2Gi, storageClass: standard}}
+- target: {kind: PersistentVolumeClaim, name: runner-results}
+  patch: |
+    - {op: replace, path: /spec/storageClassName, value: standard}
+- target: {kind: Deployment, name: runner}
+  patch: |
+    - op: add
+      path: /spec/template/spec/containers/0/env/-
+      value: {name: ARCHIVE_BUCKET, value: rehearsal}
+    - op: add
+      path: /spec/template/spec/containers/0/env/-
+      value: {name: AWS_ENDPOINT_URL_S3, value: "http://fake-s3:5000"}
+    - op: add
+      path: /spec/template/spec/containers/0/env/-
+      value: {name: AWS_ACCESS_KEY_ID, value: fake}
+    - op: add
+      path: /spec/template/spec/containers/0/env/-
+      value: {name: AWS_SECRET_ACCESS_KEY, value: fake}
+    - op: add
+      path: /spec/template/spec/containers/0/env/-
+      value: {name: AWS_DEFAULT_REGION, value: us-east-1}

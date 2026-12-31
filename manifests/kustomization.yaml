@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- 00-namespace.yaml
+- 05-storageclass.yaml
+- 10-cluster-data.yaml
+- 11-cluster-state.yaml
+- 20-runner.yaml
+- 30-temporal.yaml
+# config/ is a copy of ../app, made by scripts/up.sh. The name carries a content hash, so changed code restarts the runner on sync.
+configMapGenerator:
+- name: runner-app
+  namespace: wf-lab
+  files: [config/lab.py, config/worker.py, config/dbos_worker.py, config/temporal_worker.py, config/extra.py, config/crash_checked.py, config/schema.sql, config/requirements.txt]

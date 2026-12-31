@@ -1,0 +1,14 @@
+# Cluster-wide object, used by this lab only. Volumes are deleted with their claims: the data is made up.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: wf-lab-gp3
+  labels:
+    lab: workflow
+provisioner: ebs.csi.aws.com
+parameters:
+  type: gp3
+  encrypted: "true"
+reclaimPolicy: Delete
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true

@@ -1,0 +1,5 @@
+psycopg[binary]==3.3.11
+kubernetes==37.0.3
+boto3==1.45.10
+dbos==3.9.0
+temporalio==1.38.0

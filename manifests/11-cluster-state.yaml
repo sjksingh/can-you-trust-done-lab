@@ -1,0 +1,51 @@
+# Workflow state: DBOS or Temporal, one at a time. The baseline does not use it.
+# Starts in CNPG's default mode, asynchronous. Sync runs add spec.postgresql.synchronous (see PLAN.md, section 4).
+# No backups on purpose: a WAL archive could hand lost commits back to a standby and hide a rollback.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: wf-state
+  namespace: wf-lab
+  labels:
+    lab: workflow
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie
+  enableSuperuserAccess: false
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required   # one instance per node
+    topologyKey: kubernetes.io/hostname
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+        - matchExpressions:
+          - key: role
+            operator: In
+            values: [postgres]
+    tolerations:
+    - key: dedicated
+      operator: Equal
+      value: postgres
+      effect: NoSchedule
+  resources:
+    requests:
+      cpu: 250m
+      memory: 768Mi
+    limits:
+      cpu: "1"        # shared nodes: do not starve the neighbours
+      memory: 1Gi
+  postgresql:
+    parameters:
+      shared_buffers: 192MB
+      max_connections: "100"
+      max_wal_size: 2GB
+      max_slot_wal_keep_size: 4GB   # a cut-off standby cannot fill the disk
+      track_io_timing: "on"
+  bootstrap:
+    initdb:
+      database: state
+      owner: state
+  storage:
+    size: 10Gi
+    storageClass: wf-lab-gp3

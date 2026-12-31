@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: wf-lab
+  labels:
+    lab: workflow
+    pod-security.kubernetes.io/enforce: baseline

@@ -1,0 +1,137 @@
+# The lab runner: purge worker, load generator, fault injection and checker, all inside this namespace.
+# Its rights stop at the namespace: read and delete pods, run psql in the lab's own database pods, patch the lab's clusters.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: runner
+  namespace: wf-lab
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: runner
+  namespace: wf-lab
+rules:
+- apiGroups: [""]
+  resources: [pods]
+  verbs: [get, list, delete]
+- apiGroups: [""]
+  resources: [pods/exec]
+  verbs: [get, create]
+- apiGroups: [postgresql.cnpg.io]
+  resources: [clusters]
+  resourceNames: [wf-data, wf-state]
+  verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: runner
+  namespace: wf-lab
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: runner
+subjects:
+- kind: ServiceAccount
+  name: runner
+  namespace: wf-lab
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: runner-results
+  namespace: wf-lab
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: wf-lab-gp3
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runner
+  namespace: wf-lab
+  labels:
+    lab: workflow
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate   # one at a time: it owns the results volume and the faults
+  selector:
+    matchLabels:
+      app: runner
+  template:
+    metadata:
+      labels:
+        app: runner
+        lab: workflow
+    spec:
+      serviceAccountName: runner
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+      - name: deps
+        image: python:3.13-slim
+        command: [pip, install, --no-cache-dir, --disable-pip-version-check, -q, --target, /deps, -r, /app/requirements.txt]
+        env:
+        - {name: HOME, value: /tmp}
+        securityContext: &locked
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+        resources: &small
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: "1"
+            memory: 1Gi
+        volumeMounts: &mounts
+        - {name: app, mountPath: /app}
+        - {name: deps, mountPath: /deps}
+        - {name: results, mountPath: /results}
+      containers:
+      - name: runner
+        image: python:3.13-slim
+        command: [sleep, infinity]   # tests are started by hand
+        env:
+        - {name: PYTHONPATH, value: /deps}
+        - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+        - {name: TZ, value: UTC}
+        - name: LAB_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        - name: PGUSER_APP
+          valueFrom:
+            secretKeyRef: {name: wf-data-app, key: username}
+        - name: PGPASSWORD_APP
+          valueFrom:
+            secretKeyRef: {name: wf-data-app, key: password}
+        - name: PGUSER_STATE
+          valueFrom:
+            secretKeyRef: {name: wf-state-app, key: username}
+        - name: PGPASSWORD_STATE
+          valueFrom:
+            secretKeyRef: {name: wf-state-app, key: password}
+        securityContext: *locked
+        resources: *small
+        volumeMounts: *mounts
+      volumes:
+      - name: app
+        configMap:
+          name: runner-app
+      - name: deps
+        emptyDir: {}
+      - name: results
+        persistentVolumeClaim:
+          claimName: runner-results

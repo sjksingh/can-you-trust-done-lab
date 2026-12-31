@@ -1,0 +1,51 @@
+# Tenant data: orders, archive table A, audit log.
+# Starts in CNPG's default mode, asynchronous. Sync runs add spec.postgresql.synchronous (see PLAN.md, section 4).
+# No backups on purpose: a WAL archive could hand lost commits back to a standby and hide a rollback.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: wf-data
+  namespace: wf-lab
+  labels:
+    lab: workflow
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie
+  enableSuperuserAccess: false
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required   # one instance per node
+    topologyKey: kubernetes.io/hostname
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+        - matchExpressions:
+          - key: role
+            operator: In
+            values: [postgres]
+    tolerations:
+    - key: dedicated
+      operator: Equal
+      value: postgres
+      effect: NoSchedule
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1280Mi
+    limits:
+      cpu: "1"        # shared nodes: do not starve the neighbours
+      memory: 1536Mi
+  postgresql:
+    parameters:
+      shared_buffers: 384MB
+      max_connections: "100"
+      max_wal_size: 2GB
+      max_slot_wal_keep_size: 4GB   # a cut-off standby cannot fill the disk
+      track_io_timing: "on"
+  bootstrap:
+    initdb:
+      database: app
+      owner: app
+  storage:
+    size: 40Gi
+    storageClass: wf-lab-gp3

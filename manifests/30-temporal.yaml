@@ -1,0 +1,91 @@
+# Temporal server, open source, for the lab. One small pod with all services; its state lives in wf-state.
+# Temporal wants two databases. CNPG creates them.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata: {name: temporal, namespace: wf-lab}
+spec: {name: temporal, owner: state, cluster: {name: wf-state}}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata: {name: temporal-visibility, namespace: wf-lab}
+spec: {name: temporal_visibility, owner: state, cluster: {name: wf-state}}
+---
+# Creates Temporal's tables once. The server refuses to start until they exist.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: temporal-schema, namespace: wf-lab}
+spec:
+  backoffLimit: 10
+  template:
+    metadata: {labels: {app: temporal-schema, lab: workflow}}
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: schema
+        image: temporalio/admin-tools:1.33.0
+        command:
+        - sh
+        - -ec
+        - |
+          for d in temporal:temporal temporal_visibility:visibility; do
+            t="temporal-sql-tool --plugin postgres12 --ep wf-state-rw -p 5432 --db ${d%%:*}"
+            $t setup-schema -v 0.0
+            $t update-schema -d /etc/temporal/schema/postgresql/v12/${d##*:}/versioned
+          done
+        env:
+        - {name: SQL_USER, valueFrom: {secretKeyRef: {name: wf-state-app, key: username}}}
+        - {name: SQL_PASSWORD, valueFrom: {secretKeyRef: {name: wf-state-app, key: password}}}
+        securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+        resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 500m, memory: 256Mi}}
+---
+# The server insists on this file. Empty means every setting keeps its default.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: temporal-dynamic-config, namespace: wf-lab}
+data: {docker.yaml: "{}"}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: temporal, namespace: wf-lab}
+spec:
+  selector: {app: temporal}
+  ports: [{name: grpc, port: 7233}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: temporal, namespace: wf-lab, labels: {lab: workflow}}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: temporal}}
+  template:
+    metadata: {labels: {app: temporal, lab: workflow}}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: server
+        image: temporalio/server:1.33.0
+        env:
+        - {name: DB, value: postgres12}
+        - {name: POSTGRES_SEEDS, value: wf-state-rw}
+        - {name: DB_PORT, value: "5432"}
+        - {name: POSTGRES_USER, valueFrom: {secretKeyRef: {name: wf-state-app, key: username}}}
+        - {name: POSTGRES_PWD, valueFrom: {secretKeyRef: {name: wf-state-app, key: password}}}
+        - {name: DBNAME, value: temporal}
+        - {name: VISIBILITY_DBNAME, value: temporal_visibility}
+        - {name: NUM_HISTORY_SHARDS, value: "4"}   # small lab; cannot be changed later
+        # Several services share this pod and each has its own pool. Keep the sum under max_connections = 100.
+        - {name: SQL_MAX_CONNS, value: "10"}
+        - {name: SQL_MAX_IDLE_CONNS, value: "10"}
+        - {name: SQL_VIS_MAX_CONNS, value: "4"}
+        - {name: SQL_VIS_MAX_IDLE_CONNS, value: "4"}
+        ports: [{containerPort: 7233}]
+        volumeMounts: [{name: dynamic, mountPath: /etc/temporal/config/dynamicconfig}]
+        readinessProbe: {tcpSocket: {port: 7233}, periodSeconds: 3}
+        securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+        resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: "1", memory: 1Gi}}
+      volumes: [{name: dynamic, configMap: {name: temporal-dynamic-config}}]
